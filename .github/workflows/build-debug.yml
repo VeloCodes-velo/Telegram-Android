@@ -1,0 +1,91 @@
+name: Build VeloGram DEBUG (diagnostic)
+
+# Diagnostic build: no R8, no minify, debuggable.
+# Used to isolate whether the release crash comes from R8/minification or from the
+# source/native side. Package: com.velogram.messenger.beta
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMAN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMAN" ]; then SDKMAN="$(command -v sdkmanager)"; fi
+          yes | "$SDKMAN" --licenses > /dev/null 2>&1 || true
+          "$SDKMAN" --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;36.0.0"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "ndk.dir=$ANDROID_HOME/ndk/27.2.12479018" >> local.properties
+
+      - name: Inject api_id / api_hash
+        shell: bash
+        env:
+          APP_ID: ${{ secrets.TELEGRAM_APP_ID }}
+          APP_HASH: ${{ secrets.TELEGRAM_APP_HASH }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re
+          p = pathlib.Path("TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java")
+          t = p.read_text()
+          t = t.replace("public static int APP_ID = 4;",
+                        f"public static int APP_ID = {os.environ['APP_ID']};")
+          t = re.sub(r'public static String APP_HASH = "[^"]*";',
+                     f'public static String APP_HASH = "{os.environ["APP_HASH"]}";', t)
+          p.write_text(t)
+          PY
+
+      - name: Inject signing config and keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib
+          g = pathlib.Path("gradle.properties")
+          out = []
+          for line in g.read_text().splitlines():
+              if line.startswith("RELEASE_STORE_PASSWORD="):
+                  line = f"RELEASE_STORE_PASSWORD={os.environ['KEYSTORE_PASSWORD']}"
+              elif line.startswith("RELEASE_KEY_ALIAS="):
+                  line = f"RELEASE_KEY_ALIAS={os.environ['KEY_ALIAS']}"
+              elif line.startswith("RELEASE_KEY_PASSWORD="):
+                  line = f"RELEASE_KEY_PASSWORD={os.environ['KEY_PASSWORD']}"
+              out.append(line)
+          g.write_text("\n".join(out) + "\n")
+          PY
+          echo "$KEYSTORE_B64" | base64 -d > TMessagesProj/config/release.keystore
+
+      - name: Build Debug APK
+        run: ./gradlew TMessagesProj_App:assembleAfatDebug --build-cache --stacktrace --no-daemon
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VeloGram-debug
+          path: '**/build/outputs/apk/**/*.apk'
+          if-no-files-found: warn
+          retention-days: 7
