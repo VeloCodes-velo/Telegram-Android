@@ -1,0 +1,62 @@
+name: Repack test (official native libs)
+
+# Diagnostic only.
+# Takes our built release APK, swaps libtmessages.49.so for the copy shipped in the
+# official Telegram APK, re-aligns and re-signs, then uploads the result.
+# If it runs on the test device, the breakage is in our native build.
+# If it still crashes, the breakage is in the Java/dex side.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  repack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download our release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AID=$(curl -s -H "Authorization: token $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts" \
+            | python3 -c "import sys,json;d=json.load(sys.stdin);print([a['id'] for a in d['artifacts'] if a['name']=='VeloGram-200-accounts'][0])")
+          echo "artifact=$AID"
+          curl -sL -H "Authorization: token $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$AID/zip" -o ours.zip
+          unzip -o ours.zip
+          ls -lh *.apk
+
+      - name: Download official Telegram APK
+        run: |
+          set -euo pipefail
+          curl -sL -A "Mozilla/5.0" -o official.apk "https://telegram.org/dl/android/apk"
+          unzip -o official.apk "lib/x86_64/libtmessages.49.so" -d official
+          ls -l official/lib/x86_64/
+
+      - name: Swap native lib and re-sign
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          cp app.apk work.apk
+          zip -d work.apk "lib/x86_64/libtmessages.49.so" || true
+          cd official && zip -0 ../work.apk lib/x86_64/libtmessages.49.so && cd ..
+          "$BT/zipalign" -f -p 4 work.apk aligned.apk
+          echo "$KEYSTORE_B64" | base64 -d > ks.jks
+          "$BT/apksigner" sign --ks ks.jks --ks-pass "pass:$KEYSTORE_PASSWORD" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEYSTORE_PASSWORD" \
+            --out repacked.apk aligned.apk
+          ls -lh repacked.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeloGram-repacked-official-libs
+          path: repacked.apk
+          retention-days: 3
