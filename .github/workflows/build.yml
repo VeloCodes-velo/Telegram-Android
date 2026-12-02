@@ -1,70 +1,94 @@
 name: Build VeloGram 200 accounts
-# Put this file in your fork at: .github/workflows/build.yml
-# Official Telegram has NO built-in GitHub Actions workflow, this is a minimal one.
-# It builds a Release APK on GitHub's server, so your laptop does not heat up.
-# Verified 2026-12-02 against TelegramMessenger/Telegram-Android master:
-#  - App module is TMessagesProj_App (settings.gradle includes ':TMessagesProj_App'),
-#    TMessagesProj is only the library, so the APK task is TMessagesProj_App:assembleAfatRelease.
-#  - applicationId comes from APP_PACKAGE in gradle.properties, so changing that
-#    one line changes the installed package name. Do NOT rename the Java package
-#    org.telegram.messenger in the source files.
-#  - BuildVars.java defaults are APP_ID = 4 and APP_HASH = "014b35b6184100b085b0d0572f9b5103".
+# Repo: VeloCodes-velo/Telegram-Android
+# Builds a signed Release APK on GitHub's runners (laptop stays cold).
 #
-# Secrets to set in your fork (Settings -> Secrets and variables -> Actions):
-#   TELEGRAM_APP_ID       - your api_id from my.telegram.org (numbers only)
-#   TELEGRAM_APP_HASH     - your api_hash from my.telegram.org
-#   KEYSTORE_BASE64       - base64 of your own release.keystore (base64 -w0 release.keystore)
-#   KEYSTORE_PASSWORD     - password of that keystore
-#   KEY_ALIAS             - alias in the keystore, e.g. key0
-#   KEY_PASSWORD          - password of that alias
-# Never commit api_id / api_hash / keystore in plain files.
-# NOTE: this workflow was NOT run end-to-end yet. If it fails, the failing
-# step's log in GitHub Actions shows the file and line.
+# Module layout: TMessagesProj_App is the app module, TMessagesProj is only the library.
+# APK task: TMessagesProj_App:assembleAfatRelease
+# Application id comes from APP_PACKAGE in gradle.properties (com.velogram.messenger).
+#
+# Required repository secrets:
+#   TELEGRAM_APP_ID     - api_id from my.telegram.org
+#   TELEGRAM_APP_HASH   - api_hash from my.telegram.org
+#   KEYSTORE_BASE64     - base64 -w0 of release.keystore
+#   KEYSTORE_PASSWORD   - keystore store password
+#   KEY_ALIAS           - key alias inside the keystore
+#   KEY_PASSWORD        - key password
+# Nothing sensitive is stored in the repository.
 on:
   workflow_dispatch:
+  push:
+    branches: [ master ]
+    paths:
+      - '.github/workflows/build.yml'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 1
 
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Install NDK and SDK 36
+      - name: Configure Android SDK
+        shell: bash
         run: |
-          echo "y" | sdkmanager --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;36.0.0" --sdk_root=${ANDROID_SDK_ROOT} || true
-          echo "sdk.dir=${ANDROID_HOME}" > local.properties
-          echo "ndk.dir=${ANDROID_HOME}/ndk/27.2.12479018" >> local.properties
+          set -euo pipefail
+          SDKMAN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMAN" ]; then
+            SDKMAN="$(command -v sdkmanager)"
+          fi
+          echo "sdkmanager: $SDKMAN"
+          yes | "$SDKMAN" --licenses > /dev/null 2>&1 || true
+          "$SDKMAN" --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;36.0.0"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "ndk.dir=$ANDROID_HOME/ndk/27.2.12479018" >> local.properties
+          cat local.properties
 
-      - name: Inject api_id / api_hash and keystore
+      - name: Inject api_id / api_hash
+        shell: bash
         env:
           APP_ID: ${{ secrets.TELEGRAM_APP_ID }}
           APP_HASH: ${{ secrets.TELEGRAM_APP_HASH }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re
+          p = pathlib.Path("TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java")
+          t = p.read_text()
+          t = t.replace("public static int APP_ID = 4;",
+                        f"public static int APP_ID = {os.environ['APP_ID']};")
+          t = re.sub(r'public static String APP_HASH = "[^"]*";',
+                     f'public static String APP_HASH = "{os.environ["APP_HASH"]}";', t)
+          p.write_text(t)
+          print("BuildVars updated")
+          PY
+
+      - name: Inject signing config and keystore
+        shell: bash
+        env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           python3 - <<'PY'
-          import os, pathlib, re
-          p = pathlib.Path("TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java")
-          t = p.read_text()
-          t = t.replace("public static int APP_ID = 4;", f"public static int APP_ID = {os.environ['APP_ID']};")
-          t = re.sub(r'public static String APP_HASH = "[^"]*";', f"public static String APP_HASH = \"{os.environ['APP_HASH']}\";", t)
-          p.write_text(t)
-          print("BuildVars updated")
-          # Replace (not append) the signing values in gradle.properties,
-          # so there are no duplicate keys.
+          import os, pathlib
           g = pathlib.Path("gradle.properties")
-          lines = []
+          out = []
           for line in g.read_text().splitlines():
               if line.startswith("RELEASE_STORE_PASSWORD="):
                   line = f"RELEASE_STORE_PASSWORD={os.environ['KEYSTORE_PASSWORD']}"
@@ -72,17 +96,32 @@ jobs:
                   line = f"RELEASE_KEY_ALIAS={os.environ['KEY_ALIAS']}"
               elif line.startswith("RELEASE_KEY_PASSWORD="):
                   line = f"RELEASE_KEY_PASSWORD={os.environ['KEY_PASSWORD']}"
-              lines.append(line)
-          g.write_text("\n".join(lines) + "\n")
+              out.append(line)
+          g.write_text("\n".join(out) + "\n")
           print("gradle.properties updated")
           PY
           echo "$KEYSTORE_B64" | base64 -d > TMessagesProj/config/release.keystore
+          keytool -list -keystore TMessagesProj/config/release.keystore \
+                  -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
 
       - name: Build Release APK
-        run: ./gradlew TMessagesProj_App:assembleAfatRelease --build-cache
+        run: |
+          ./gradlew TMessagesProj_App:assembleAfatRelease \
+            --build-cache --stacktrace --no-daemon
+
+      - name: Collect APKs
+        if: always()
+        run: |
+          find . -path '*outputs/apk*' -name '*.apk' -print
+          mkdir -p out
+          find . -path '*outputs/apk*' -name '*.apk' -exec cp {} out/ \;
+          ls -lh out || true
 
       - name: Upload APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: VeloGram-200-accounts
-          path: TMessagesProj_App/build/outputs/apk/**/release/*.apk
+          path: out/*.apk
+          if-no-files-found: warn
+          retention-days: 30
