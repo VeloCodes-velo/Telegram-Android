@@ -6877,7 +6877,7 @@
     <string name="StoryPremiumFormatting">Subscribe to **VeloGram Premium** to add links and text formatting to your stories.</string>
     <string name="StoryPremiumWidgets2_other">Subscribe to **VeloGram Premium** to add up to %d reactions and tags to a story.</string>
     <string name="CaptionPremiumTitle">Maximum Length Reach</string>
-    <string name="CaptionPremiumSubtitle_other">Increase this limit **%1$d** times to **%2$s** symbols by subscribing to __Telegram Premium.__</string>
+    <string name="CaptionPremiumSubtitle_other">Increase this limit **%1$d** times to **%2$s** symbols by subscribing to __VeloGram Premium.__</string>
     <string name="ExpiredViewsStubPremiumDescription">To unlock viewers’ lists for expired and saved stories, subscribe to **VeloGram Premium.**</string>
     <string name="LearnMore">Learn More</string>
     <string name="SaveStoryToGalleryPremiumHint">**Subscribe to Premium** to save other people’s unprotected stories to your gallery.</string>
@@ -11831,7 +11831,7 @@
     <string name="WalletSearchNoResults">There were no results for \"%1$s\".\nTry another name or address.</string>
     <string name="WalletUserWallet">%1$s\'s wallet</string>
     <string name="WalletAddressLinkedToUser">This TON Blockchain address is linked to **%1$s** on VeloGram.</string>
-    <string name="WalletAddressNoLinkedAccount">This address has no linked\nTelegram account.</string>
+    <string name="WalletAddressNoLinkedAccount">This address has no linked\nVeloGram account.</string>
     <string name="WalletTapToSetAmount">Tap to set amount</string>
     <string name="WalletTonConnectRequestUnavailable">This TON Connect request is unavailable or has already been answered</string>
     <string name="WalletWidgetNoWallet">Your wallet is not available on this device.</string>
